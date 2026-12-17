@@ -1,0 +1,20 @@
+sudo mkdir -p /opt/applynest/static /opt/applynest/instance
+sudo chown -R "$USER":"$USER" /opt/applynest
+cd /opt/applynest
+
+
+
+cd /opt/applynest
+
+python3 -m venv .venv
+. .venv/bin/activate
+pip install -r requirements.txt
+
+# Create the ZIP without including the virtual environment or database
+cd /opt
+zip -r applynest.zip applynest \
+  -x 'applynest/.venv/*' \
+     'applynest/instance/*' \
+     'applynest/__pycache__/*'
+
+ls -lh /opt/applynest.zip
