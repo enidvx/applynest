@@ -89,6 +89,7 @@ sudo systemctl reload nginx
 ## systemd service
 
 Create `/etc/systemd/system/applynest.service`:
+# NOTE: replace User and Group with the ones you are starting the service.
 
 ```ini
 [Unit]
