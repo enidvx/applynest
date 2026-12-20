@@ -98,10 +98,17 @@
       <label>Job URL <input id="job-url" type="url" placeholder="https://"></label>
       <label>Application date <input id="job-date" type="date"></label>
       <label>Notes <textarea id="job-notes" rows="4" maxlength="10000"></textarea></label>
+      <label>CV / resume <input id="job-resume" type="file" accept=".pdf,.doc,.docx,.txt"></label>
+      <label>Cover letter <input id="job-cover-letter" type="file" accept=".pdf,.doc,.docx,.txt"></label>
+      <p id="attachment-names" class="muted small">No files attached.</p>
+      <p class="muted small">Files are kept in this browser and are not synced to your account.</p>
       <p id="job-error" class="error" role="alert"></p>
       <div class="dialog-actions">
-        <button type="button" class="button secondary" data-close="job-dialog">Cancel</button>
-        <button type="submit" class="button primary">Save application</button>
+        <button type="button" id="delete-job-button" class="button danger">Delete application</button>
+        <span class="dialog-actions-right">
+          <button type="button" class="button secondary" data-close="job-dialog">Cancel</button>
+          <button type="submit" class="button primary">Save application</button>
+        </span>
       </div>
     </form>
   </dialog>

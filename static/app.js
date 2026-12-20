@@ -4,12 +4,16 @@
 
   const API = "/jobboard/api";
   const GUEST_KEY = "applynest_guest_jobs_v1";
+  const FILE_DB = "applynest-files-v1";
+  const FILE_STORE = "attachments";
   const STATUSES = ["Wishlist", "Applied", "Interview", "Offer", "Rejected"];
 
   let user = null;
   let csrfToken = "";
   let jobs = [];
   let authMode = "login";
+  let fileDb = null;
+  let currentFiles = { resume: null, coverLetter: null };
 
   const $ = (id) => document.getElementById(id);
   const guestMode = () => !user;
@@ -52,6 +56,72 @@
     localStorage.setItem(GUEST_KEY, JSON.stringify(jobs.slice(0, 10)));
   }
 
+  function openFileDb() {
+    return new Promise((resolve, reject) => {
+      const request = indexedDB.open(FILE_DB, 1);
+      request.onupgradeneeded = () => request.result.createObjectStore(FILE_STORE);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+  }
+
+  function fileOperation(mode, key, value) {
+    return new Promise((resolve, reject) => {
+      const transaction = fileDb.transaction(FILE_STORE, mode);
+      const store = transaction.objectStore(FILE_STORE);
+      const request = mode === "readonly"
+        ? store.get(key)
+        : value === null ? store.delete(key) : store.put(value, key);
+      let result;
+
+      request.onsuccess = () => { result = request.result; };
+      request.onerror = () => reject(request.error);
+      transaction.oncomplete = () => resolve(result);
+      transaction.onerror = () => reject(transaction.error);
+      transaction.onabort = () => reject(transaction.error);
+    });
+  }
+
+  function attachmentKey(jobId, kind) {
+    const owner = user ? `user-${user.id}` : "guest";
+    return `${owner}-job-${jobId}-${kind}`;
+  }
+
+  function updateAttachmentNames() {
+    const names = [];
+    for (const [kind, inputId] of [
+      ["resume", "job-resume"],
+      ["coverLetter", "job-cover-letter"]
+    ]) {
+      const file = $(inputId).files[0] || currentFiles[kind];
+      if (file) names.push(`${kind === "resume" ? "CV" : "Cover letter"}: ${file.name}`);
+    }
+    $("attachment-names").textContent = names.join(" · ") || "No files attached.";
+  }
+
+  async function saveAttachments(jobId) {
+    for (const [kind, inputId] of [
+      ["resume", "job-resume"],
+      ["coverLetter", "job-cover-letter"]
+    ]) {
+      const file = $(inputId).files[0];
+      if (file) {
+        await fileOperation("readwrite", attachmentKey(jobId, kind), file);
+        currentFiles[kind] = file;
+      }
+    }
+  }
+
+  async function loadAttachments(jobId) {
+    const files = {
+      resume: await fileOperation("readonly", attachmentKey(jobId, "resume")),
+      coverLetter: await fileOperation("readonly", attachmentKey(jobId, "coverLetter"))
+    };
+    if (String($("job-id").value) !== String(jobId)) return;
+    currentFiles = files;
+    updateAttachmentNames();
+  }
+
   async function refreshJobs() {
     if (guestMode()) {
       jobs = loadGuestJobs();
@@ -83,7 +153,7 @@
       $("count-" + status).textContent = group.length;
 
       list.innerHTML = group.length ? group.map(job => `
-        <article class="job-card">
+        <article class="job-card" data-job-card="${job.id}" draggable="true">
           <h3>${escapeHtml(job.title)}</h3>
           <div class="company">${escapeHtml(job.company)}</div>
           <div class="details">
@@ -111,11 +181,13 @@
     $("add-button").title = $("add-button").disabled ? "Guest limit reached. Create an account to add more." : "";
   }
 
-  function openJobDialog(job = null) {
+  async function openJobDialog(job = null) {
     $("job-form").reset();
     $("job-error").textContent = "";
     $("job-id").value = job?.id ?? "";
     $("job-dialog-title").textContent = job ? "Edit application" : "Add application";
+    $("delete-job-button").hidden = !job;
+    currentFiles = { resume: null, coverLetter: null };
 
     if (job) {
       $("job-title").value = job.title || "";
@@ -126,7 +198,16 @@
       $("job-date").value = job.applied_date || "";
       $("job-notes").value = job.notes || "";
     }
+    updateAttachmentNames();
     $("job-dialog").showModal();
+    if (job && fileDb) {
+      try {
+        await loadAttachments(job.id);
+      } catch (error) {
+        console.error(error);
+        $("attachment-names").textContent = "Could not load attached files.";
+      }
+    }
   }
 
   async function saveJob(event) {
@@ -144,24 +225,30 @@
 
     try {
       if (guestMode()) {
+        let jobId = id;
         if (id) {
           jobs = jobs.map(job => String(job.id) === id ? { ...job, ...payload } : job);
         } else {
           if (jobs.length >= 10) throw new Error("Guest boards are limited to 10 applications. Create an account to add more.");
-          const guestId = (window.crypto && crypto.randomUUID)
+          jobId = (window.crypto && crypto.randomUUID)
   ? crypto.randomUUID()
   : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 
-jobs.unshift({ ...payload, id: guestId });
+          $("job-id").value = jobId;
+          jobs.unshift({ ...payload, id: jobId });
         }
         saveGuestJobs();
+        await saveAttachments(jobId);
       } else {
         if (id) {
           await api(`/jobs/${encodeURIComponent(id)}`, {
             method: "PUT", body: JSON.stringify(payload)
           });
+          await saveAttachments(id);
         } else {
-          await api("/jobs", { method: "POST", body: JSON.stringify(payload) });
+          const result = await api("/jobs", { method: "POST", body: JSON.stringify(payload) });
+          $("job-id").value = result.job.id;
+          await saveAttachments(result.job.id);
         }
         await refreshJobs();
       }
@@ -182,10 +269,24 @@ jobs.unshift({ ...payload, id: guestId });
         saveGuestJobs();
       } else {
         await api(`/jobs/${encodeURIComponent(id)}`, { method: "DELETE" });
-        await refreshJobs();
+        jobs = jobs.filter(job => String(job.id) !== String(id));
       }
+      let cleanupFailed = false;
+      if (fileDb) {
+        try {
+          await Promise.all(["resume", "coverLetter"].map(kind =>
+            fileOperation("readwrite", attachmentKey(id, kind), null)
+          ));
+        } catch (error) {
+          console.error(error);
+          cleanupFailed = true;
+        }
+      }
+      if (String($("job-id").value) === String(id)) $("job-dialog").close();
       render();
-      toast("Application deleted.");
+      toast(cleanupFailed
+        ? "Application deleted, but local attachment cleanup failed."
+        : "Application deleted.");
     } catch (error) {
       toast(error.message);
     }
@@ -231,6 +332,7 @@ jobs.unshift({ ...payload, id: guestId });
     try {
       await api("/logout", { method: "POST", body: JSON.stringify({}) });
       user = null;
+      currentFiles = { resume: null, coverLetter: null };
       const session = await api("/session");
       csrfToken = session.csrf_token;
       jobs = loadGuestJobs();
@@ -261,6 +363,11 @@ jobs.unshift({ ...payload, id: guestId });
   function bindEvents() {
     $("add-button").addEventListener("click", () => openJobDialog());
     $("job-form").addEventListener("submit", saveJob);
+    $("delete-job-button").addEventListener("click", () => {
+      if ($("job-id").value) deleteJob($("job-id").value);
+    });
+    $("job-resume").addEventListener("change", updateAttachmentNames);
+    $("job-cover-letter").addEventListener("change", updateAttachmentNames);
     $("auth-form").addEventListener("submit", submitAuth);
     $("search").addEventListener("input", render);
     $("status-filter").addEventListener("change", render);
@@ -281,17 +388,92 @@ jobs.unshift({ ...payload, id: guestId });
     document.addEventListener("click", event => {
       const editButton = event.target.closest("[data-edit]");
       const deleteButton = event.target.closest("[data-delete]");
+      const card = event.target.closest("[data-job-card]");
 
       if (editButton) {
         const job = jobs.find(item => String(item.id) === editButton.dataset.edit);
         if (job) openJobDialog(job);
       }
       if (deleteButton) deleteJob(deleteButton.dataset.delete);
+      if (card && !editButton && !deleteButton && !event.target.closest("a")) {
+        const job = jobs.find(item => String(item.id) === card.dataset.jobCard);
+        if (job) openJobDialog(job);
+      }
+    });
+
+    $("board").addEventListener("dragstart", event => {
+      const card = event.target.closest("[data-job-card]");
+      if (!card) return;
+      event.dataTransfer.setData("text/plain", card.dataset.jobCard);
+      event.dataTransfer.effectAllowed = "move";
+      card.classList.add("dragging");
+    });
+    $("board").addEventListener("dragend", event => {
+      event.target.closest("[data-job-card]")?.classList.remove("dragging");
+      document.querySelectorAll(".column.drag-over").forEach(column =>
+        column.classList.remove("drag-over")
+      );
+    });
+    $("board").addEventListener("dragover", event => {
+      const column = event.target.closest(".column");
+      if (!column) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "move";
+      column.classList.add("drag-over");
+    });
+    $("board").addEventListener("dragleave", event => {
+      const column = event.target.closest(".column");
+      if (column && !column.contains(event.relatedTarget)) column.classList.remove("drag-over");
+    });
+    $("board").addEventListener("drop", async event => {
+      const column = event.target.closest(".column");
+      if (!column) return;
+      event.preventDefault();
+      column.classList.remove("drag-over");
+      const id = event.dataTransfer.getData("text/plain");
+      const status = column.dataset.status;
+      const job = jobs.find(item => String(item.id) === id);
+      if (!job || !STATUSES.includes(status) || job.status === status) return;
+
+      const oldStatus = job.status;
+      job.status = status;
+      render();
+      try {
+        if (guestMode()) {
+          saveGuestJobs();
+        } else {
+          const payload = {
+            title: job.title,
+            company: job.company,
+            status,
+            location: job.location,
+            url: job.url,
+            applied_date: job.applied_date,
+            notes: job.notes
+          };
+          await api(`/jobs/${encodeURIComponent(id)}`, {
+            method: "PUT", body: JSON.stringify(payload)
+          });
+        }
+        toast(`Moved to ${status}.`);
+      } catch (error) {
+        job.status = oldStatus;
+        render();
+        toast(error.message);
+      }
     });
   }
 
   async function init() {
     bindEvents();
+    try {
+      fileDb = await openFileDb();
+    } catch (error) {
+      console.error(error);
+      $("job-resume").disabled = true;
+      $("job-cover-letter").disabled = true;
+      $("attachment-names").textContent = "Local file storage is unavailable in this browser.";
+    }
     try {
       const session = await api("/session");
       user = session.user;
