@@ -14,7 +14,8 @@ A lightweight job application tracker with guest mode and registered accounts.
 - Drag and drop applications between status columns.
 - CV and cover-letter attachments stored locally in the browser.
 - Edit and delete applications from their cards or the edit dialog.
-- Search, status filtering and CSV export.
+- Search and status filtering.
+- CSV import and export for all application fields. Imports are appended after validating the complete file.
 - Frontend split into HTML, CSS and JavaScript.
 
 ## Requirements
@@ -158,5 +159,6 @@ sudo systemctl start applynest
 - Guest applications are not automatically imported when registering.
 - Registered applications are stored on the server and isolated by user ID.
 - CV and cover-letter attachments are stored in the browser's IndexedDB. They are not uploaded to the server or synced between devices.
+- CSV files include application fields and status, but not attachments. Board statuses are fixed by the app and have no separate settings to export.
 - Use HTTPS in production because account sessions and credentials must be protected in transit.
 - Set a strong, unique APPLYNEST_SECRET_KEY and keep it out of source control.
