@@ -4,6 +4,7 @@
 
   const API = "/jobboard/api";
   const GUEST_KEY = "applynest_guest_jobs_v1";
+  const THEME_KEY = "applynest_theme_v1";
   const FILE_DB = "applynest-files-v1";
   const FILE_STORE = "attachments";
   const STATUSES = ["Wishlist", "Applied", "Interview", "Offer", "Rejected"];
@@ -23,6 +24,31 @@
     el.textContent = message;
     el.classList.add("show");
     setTimeout(() => el.classList.remove("show"), 2400);
+  }
+
+  function setTheme(theme) {
+    const light = theme === "light";
+    document.documentElement.dataset.theme = light ? "light" : "dark";
+    $("theme-toggle").textContent = light ? "Dark mode" : "Light mode";
+    $("theme-toggle").setAttribute("aria-label", light ? "Switch to dark mode" : "Switch to light mode");
+    $("theme-toggle").title = light ? "Switch to dark mode" : "Switch to light mode";
+    $("theme-toggle").setAttribute("aria-pressed", String(light));
+    try {
+      localStorage.setItem(THEME_KEY, light ? "light" : "dark");
+    } catch (error) {
+      console.warn("Could not save theme preference", error);
+      toast("Theme changed, but the preference could not be saved.");
+    }
+  }
+
+  function loadTheme() {
+    let theme = "dark";
+    try {
+      if (localStorage.getItem(THEME_KEY) === "light") theme = "light";
+    } catch (error) {
+      console.warn("Could not load theme preference", error);
+    }
+    setTheme(theme);
   }
 
   async function api(path, options = {}) {
@@ -494,6 +520,9 @@
   }
 
   function bindEvents() {
+    $("theme-toggle").addEventListener("click", () => {
+      setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+    });
     $("add-button").addEventListener("click", () => openJobDialog());
     $("job-form").addEventListener("submit", saveJob);
     $("delete-job-button").addEventListener("click", () => {
@@ -605,6 +634,7 @@
 
   async function init() {
     bindEvents();
+    loadTheme();
     try {
       fileDb = await openFileDb();
     } catch (error) {

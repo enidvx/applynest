@@ -14,6 +14,7 @@ A lightweight job application tracker with guest mode and registered accounts.
 - Drag and drop applications between status columns.
 - CV and cover-letter attachments stored locally in the browser.
 - Edit and delete applications from their cards or the edit dialog.
+- Dark mode by default with a remembered light-mode toggle.
 - Search and status filtering.
 - CSV import and export for all application fields. Imports are appended after validating the complete file.
 - Frontend split into HTML, CSS and JavaScript.
