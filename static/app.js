@@ -356,8 +356,141 @@
     const link = document.createElement("a");
     link.href = url;
     link.download = "applynest-applications.csv";
+    document.body.append(link);
     link.click();
-    URL.revokeObjectURL(url);
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function parseCsv(text) {
+    const rows = [];
+    let row = [];
+    let field = "";
+    let quoted = false;
+
+    for (let i = 0; i < text.length; i += 1) {
+      const char = text[i];
+      if (quoted) {
+        if (char === '"' && text[i + 1] === '"') {
+          field += '"';
+          i += 1;
+        } else if (char === '"') {
+          quoted = false;
+        } else {
+          field += char;
+        }
+      } else if (char === '"') {
+        if (field.length) throw new Error("Invalid CSV: unexpected quote in a field.");
+        quoted = true;
+      } else if (char === ",") {
+        row.push(field);
+        field = "";
+      } else if (char === "\n" || char === "\r") {
+        if (char === "\r" && text[i + 1] === "\n") i += 1;
+        row.push(field);
+        if (row.some(value => value.trim())) rows.push(row);
+        row = [];
+        field = "";
+      } else {
+        field += char;
+      }
+    }
+
+    if (quoted) throw new Error("Invalid CSV: a quoted field is not closed.");
+    row.push(field);
+    if (row.some(value => value.trim())) rows.push(row);
+    return rows;
+  }
+
+  function parseImportCsv(text) {
+    const rows = parseCsv(text.replace(/^\uFEFF/, ""));
+    if (rows.length < 2) throw new Error("The CSV has no application rows.");
+
+    const columns = ["title", "company", "status", "location", "url", "applied_date", "notes"];
+    const headers = rows[0].map(value => value.trim().toLowerCase());
+    const duplicates = headers.filter((header, index) => headers.indexOf(header) !== index);
+    if (duplicates.length) throw new Error("The CSV contains duplicate column names.");
+    const missing = columns.filter(column => !headers.includes(column));
+    if (missing.length) throw new Error(`The CSV is missing columns: ${missing.join(", ")}.`);
+
+    return rows.slice(1).map((cells, index) => {
+      if (cells.slice(columns.length).some(value => value.trim())) {
+        throw new Error(`CSV row ${index + 2} has unexpected extra values.`);
+      }
+
+      const job = Object.fromEntries(columns.map(column => {
+        const cell = cells[headers.indexOf(column)] || "";
+        return [column, cell.trim()];
+      }));
+
+      if (!job.title || !job.company) {
+        throw new Error(`CSV row ${index + 2} must include a title and company.`);
+      }
+      if (!STATUSES.includes(job.status)) {
+        throw new Error(`CSV row ${index + 2} has an invalid status: ${job.status || "(empty)"}.`);
+      }
+      if (job.title.length > 200 || job.company.length > 200 || job.notes.length > 10000) {
+        throw new Error(`CSV row ${index + 2} has a field that is too long.`);
+      }
+      if (job.url && !/^https?:\/\//i.test(job.url)) {
+        throw new Error(`CSV row ${index + 2} has a URL that must start with http:// or https://.`);
+      }
+      return job;
+    });
+  }
+
+  async function importCsv(file) {
+    try {
+      const importedJobs = parseImportCsv(await file.text());
+      if (guestMode() && jobs.length + importedJobs.length > 10) {
+        throw new Error(`This import would exceed the 10-application guest limit. There is room for ${10 - jobs.length}.`);
+      }
+      if (!confirm(`Import ${importedJobs.length} applications? Existing applications will be kept.`)) return;
+
+      if (guestMode()) {
+        jobs.push(...importedJobs.map(job => ({
+          ...job,
+          id: window.crypto?.randomUUID
+            ? crypto.randomUUID()
+            : `${Date.now()}-${Math.random().toString(16).slice(2)}`
+        })));
+        saveGuestJobs();
+        render();
+        toast(`Imported ${importedJobs.length} applications.`);
+        return;
+      }
+
+      const created = [];
+      try {
+        for (const job of importedJobs) {
+          const result = await api("/jobs", {
+            method: "POST",
+            body: JSON.stringify(job)
+          });
+          created.push(result.job);
+        }
+        jobs = [...created.reverse(), ...jobs];
+        render();
+        toast(`Imported ${created.length} applications.`);
+      } catch (error) {
+        if (created.length) {
+          try {
+            await refreshJobs();
+          } catch (refreshError) {
+            console.error(refreshError);
+            jobs = [...created.reverse(), ...jobs];
+            render();
+            toast(`Imported ${created.length} of ${importedJobs.length}; refreshing the board also failed.`);
+            return;
+          }
+          toast(`Imported ${created.length} of ${importedJobs.length}. ${error.message}`);
+          return;
+        }
+        throw error;
+      }
+    } catch (error) {
+      toast(error.message);
+    }
   }
 
   function bindEvents() {
@@ -372,6 +505,12 @@
     $("search").addEventListener("input", render);
     $("status-filter").addEventListener("change", render);
     $("export-button").addEventListener("click", exportCsv);
+    $("import-button").addEventListener("click", () => $("import-file").click());
+    $("import-file").addEventListener("change", async event => {
+      const file = event.target.files[0];
+      if (file) await importCsv(file);
+      event.target.value = "";
+    });
     $("notice-signup").addEventListener("click", () => openAuth("register"));
     $("login-tab").addEventListener("click", () => openAuth("login"));
     $("register-tab").addEventListener("click", () => openAuth("register"));
